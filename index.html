@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>塗鴉紙飛機大戰</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            /* 桌面背景：木紋或深色 */
+            background-color: #2c3e50;
+            overflow: hidden;
+            /* 手寫風格字體 */
+            font-family: 'Comic Sans MS', 'Chalkboard SE', 'Marker Felt', sans-serif;
+            color: #333;
+        }
+        #gameContainer {
+            position: relative;
+            width: 800px;
+            height: 600px;
+            margin: 20px auto;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+        #gameCanvas {
+            display: block;
+            /* 方格紙背景特效 */
+            background-color: #fdfdfd;
+            background-image: 
+                linear-gradient(#e4eaf5 1px, transparent 1px),
+                linear-gradient(90deg, #e4eaf5 1px, transparent 1px);
+            background-size: 25px 25px;
+            border: 1px solid #ccc;
+        }
+        /* 側邊筆記本紅線 */
+        #gameContainer::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 50px;
+            width: 2px;
+            height: 100%;
+            background-color: rgba(255, 100, 100, 0.4);
+            pointer-events: none;
+            z-index: 10;
+        }
+        #ui {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 20;
+        }
+        #scoreBoard {
+            position: absolute;
+            top: 20px;
+            right: 30px;
+            font-size: 28px;
+            font-weight: bold;
+            color: #2980b9;
+            transform: rotate(2deg);
+        }
+        #gameOverScreen {
+            display: none;
+            text-align: center;
+            /* 便利貼風格結算畫面 */
+            background: #fff9c4;
+            padding: 30px 50px;
+            border-radius: 2px;
+            box-shadow: 3px 5px 15px rgba(0,0,0,0.2);
+            transform: rotate(-2deg);
+            pointer-events: auto;
+            border: 1px solid #e8e3a5;
+        }
+        h1 {
+            margin: 0 0 15px 0;
+            font-size: 42px;
+            color: #c0392b;
+            text-decoration: underline;
+            text-decoration-style: wavy;
+        }
+        p {
+            font-size: 24px;
+            margin-bottom: 25px;
+            color: #2c3e50;
+        }
+        button {
+            padding: 10px 25px;
+            font-size: 22px;
+            font-family: inherit;
+            background-color: transparent;
+            color: #27ae60;
+            border: 3px solid #27ae60;
+            border-radius: 10px 225px 15px 255px / 255px 15px 225px 15px; /* 手繪感邊框 */
+            cursor: pointer;
+            transition: all 0.2s;
+            font-weight: bold;
+        }
+        button:hover {
+            background-color: #27ae60;
+            color: white;
+            transform: scale(1.05);
+        }
+        #controlsHelp {
+            position: absolute;
+            bottom: 15px;
+            font-size: 16px;
+            color: #7f8c8d;
+            background: rgba(255,255,255,0.8);
+            padding: 5px 10px;
+            border-radius: 5px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="gameContainer">
+        <canvas id="gameCanvas"></canvas>
+        <div id="ui">
+            <div id="scoreBoard">Score: <span id="score">0</span></div>
+            <div id="gameOverScreen">
+                <h1>Oops! Game Over</h1>
+                <p>你的塗鴉分數: <span id="finalScore">0</span></p>
+                <button onclick="restartGame()">再畫一次!</button>
+            </div>
+            <div id="controlsHelp">操控：[W A S D] 或 [方向鍵] 移動 | [空白鍵] 射擊鉛筆芯</div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const finalScoreElement = document.getElementById('finalScore');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+
+        canvas.width = 800;
+        canvas.height = 600;
+
+        let score = 0;
+        let isGameOver = false;
+        let frameCount = 0;
+
+        const keys = {};
+        window.addEventListener('keydown', e => keys[e.code] = true);
+        window.addEventListener('keyup', e => keys[e.code] = false);
+
+        // 粗糙手繪風格的線條設定
+        function setSketchStyle(color, lineWidth = 3) {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = lineWidth;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+        }
+
+        class Player {
+            constructor() {
+                this.width = 45;
+                this.height = 50;
+                this.x = canvas.width / 2;
+                this.y = canvas.height - 70;
+                this.speed = 6;
+                this.color = '#2980b9'; // 原子筆藍
+                this.lastShot = 0;
+                this.fireRate = 12;
+            }
+
+            update() {
+                if (keys['ArrowLeft'] || keys['KeyA']) this.x -= this.speed;
+                if (keys['ArrowRight'] || keys['KeyD']) this.x += this.speed;
+                if (keys['ArrowUp'] || keys['KeyW']) this.y -= this.speed;
+                if (keys['ArrowDown'] || keys['KeyS']) this.y += this.speed;
+
+                this.x = Math.max(this.width/2 + 50, Math.min(canvas.width - this.width/2, this.x)); // 避開左側紅線
+                this.y = Math.max(this.height/2, Math.min(canvas.height - this.height/2, this.y));
+
+                if (keys['Space'] && frameCount - this.lastShot > this.fireRate) {
+                    bullets.push(new Bullet(this.x, this.y - this.height/2));
+                    this.lastShot = frameCount;
+                }
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                
+                // 畫紙飛機
+                setSketchStyle(this.color, 3);
+                ctx.fillStyle = '#ffffff';
+
+                ctx.beginPath();
+                ctx.moveTo(0, -this.height/2); // 機尖
+                ctx.lineTo(this.width/2, this.height/2); // 右翼底
+                ctx.lineTo(0, this.height/4); // 尾部中心
+                ctx.lineTo(-this.width/2, this.height/2); // 左翼底
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+
+                // 畫紙飛機中間的摺線
+                ctx.beginPath();
+                ctx.moveTo(0, -this.height/2);
+                ctx.lineTo(0, this.height/4);
+                ctx.stroke();
+
+                // 引擎「氣流」線條
+                if (keys['ArrowUp'] || keys['KeyW']) {
+                    ctx.strokeStyle = '#bdc3c7';
+                    ctx.beginPath();
+                    ctx.moveTo(-10, this.height/2 + 5);
+                    ctx.lineTo(-15, this.height/2 + 20 + Math.random()*10);
+                    ctx.moveTo(10, this.height/2 + 5);
+                    ctx.lineTo(15, this.height/2 + 20 + Math.random()*10);
+                    ctx.stroke();
+                }
+
+                ctx.restore();
+            }
+        }
+
+        class Bullet {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.width = 4;
+                this.height = 15;
+                this.speed = 10;
+                this.color = '#34495e'; // 鉛筆灰黑
+                this.markedForDeletion = false;
+            }
+            update() {
+                this.y -= this.speed;
+                if (this.y < 0) this.markedForDeletion = true;
+            }
+            draw() {
+                ctx.save();
+                setSketchStyle(this.color, 4);
+                ctx.beginPath();
+                ctx.moveTo(this.x, this.y);
+                ctx.lineTo(this.x, this.y + this.height);
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
+
+        class Enemy {
+            constructor() {
+                this.width = 40 + Math.random() * 20; // 大小不一
+                this.height = this.width;
+                this.x = Math.random() * (canvas.width - this.width - 60) + this.width/2 + 60;
+                this.y = -50;
+                this.speed = Math.random() * 2 + 1.5 + (score * 0.05);
+                this.color = '#c0392b'; // 紅筆
+                this.markedForDeletion = false;
+                
+                // 產生不規則的多邊形頂點（模擬揉皺的紙團或亂畫的圖形）
+                this.vertices = [];
+                let numPoints = Math.floor(Math.random() * 5) + 6; // 6~10 個頂點
+                for(let i=0; i<numPoints; i++){
+                    let angle = (i/numPoints) * Math.PI * 2;
+                    let radius = (this.width/2) * (0.5 + Math.random()*0.5);
+                    this.vertices.push({x: Math.cos(angle)*radius, y: Math.sin(angle)*radius});
+                }
+                this.rotation = 0;
+                this.rotationSpeed = (Math.random() - 0.5) * 0.1;
+            }
+            update() {
+                this.y += this.speed;
+                this.rotation += this.rotationSpeed;
+                if (this.y > canvas.height + 50) this.markedForDeletion = true;
+            }
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.rotation);
+                
+                setSketchStyle(this.color, 3);
+                ctx.fillStyle = 'rgba(231, 76, 60, 0.1)'; // 內部淡淡的紅色
+
+                ctx.beginPath();
+                ctx.moveTo(this.vertices[0].x, this.vertices[0].y);
+                for(let i=1; i<this.vertices.length; i++){
+                    ctx.lineTo(this.vertices[i].x, this.vertices[i].y);
+                }
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+                
+                // 裡面隨便畫幾條線增加塗鴉感
+                ctx.beginPath();
+                ctx.moveTo(this.vertices[0].x, this.vertices[0].y);
+                ctx.lineTo(this.vertices[Math.floor(this.vertices.length/2)].x, this.vertices[Math.floor(this.vertices.length/2)].y);
+                ctx.stroke();
+
+                ctx.restore();
+            }
+        }
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.size = Math.random() * 5 + 2;
+                this.speedX = Math.random() * 8 - 4;
+                this.speedY = Math.random() * 8 - 4;
+                this.color = color;
+                this.life = 1.0;
+                this.decay = Math.random() * 0.04 + 0.02;
+                // 隨機決定是點點還是叉叉
+                this.type = Math.random() > 0.5 ? 'dot' : 'cross'; 
+            }
+            update() {
+                this.x += this.speedX;
+                this.y += this.speedY;
+                this.life -= this.decay;
+            }
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.life;
+                setSketchStyle(this.color, 2);
+                
+                if (this.type === 'dot') {
+                    ctx.fillStyle = this.color;
+                    ctx.beginPath();
+                    ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                    ctx.fill();
+                } else {
+                    ctx.beginPath();
+                    ctx.moveTo(this.x - this.size, this.y - this.size);
+                    ctx.lineTo(this.x + this.size, this.y + this.size);
+                    ctx.moveTo(this.x + this.size, this.y - this.size);
+                    ctx.lineTo(this.x - this.size, this.y + this.size);
+                    ctx.stroke();
+                }
+                ctx.restore();
+            }
+        }
+
+        let player;
+        let bullets = [];
+        let enemies = [];
+        let particles = [];
+
+        function init() {
+            player = new Player();
+            bullets = [];
+            enemies = [];
+            particles = [];
+            score = 0;
+            scoreElement.innerText = score;
+            isGameOver = false;
+            frameCount = 0;
+            gameOverScreen.style.display = 'none';
+            animate();
+        }
+
+        function createExplosion(x, y, color) {
+            for(let i=0; i<12; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+        }
+
+        // AABB 碰撞偵測
+        function checkCollision(obj1, obj2) {
+            return (
+                obj1.x - obj1.width/2 < obj2.x + obj2.width/2 &&
+                obj1.x + obj1.width/2 > obj2.x - obj2.width/2 &&
+                obj1.y - obj1.height/2 < obj2.y + obj2.height/2 &&
+                obj1.y + obj1.height/2 > obj2.y - obj2.height/2
+            );
+        }
+
+        function animate() {
+            if (isGameOver) return;
+            // 清除畫布，背景的格線由 CSS 負責顯示
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // 敵機生成
+            if (frameCount % 60 === 0 || Math.random() < 0.015 + (score * 0.0005)) {
+                enemies.push(new Enemy());
+            }
+
+            // 更新與繪製子彈
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                bullets[i].update();
+                bullets[i].draw();
+                if (bullets[i].markedForDeletion) bullets.splice(i, 1);
+            }
+
+            // 更新與繪製敵人，以及碰撞偵測
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                enemies[i].update();
+                enemies[i].draw();
+
+                // 玩家撞到敵人
+                if (checkCollision(player, enemies[i])) {
+                    createExplosion(player.x, player.y, player.color);
+                    createExplosion(enemies[i].x, enemies[i].y, enemies[i].color);
+                    isGameOver = true;
+                    setTimeout(showGameOver, 500); 
+                }
+
+                // 子彈打到敵人
+                for (let j = bullets.length - 1; j >= 0; j--) {
+                    if (enemies[i] && checkCollision(bullets[j], enemies[i])) {
+                        createExplosion(enemies[i].x, enemies[i].y, enemies[i].color);
+                        enemies[i].markedForDeletion = true;
+                        bullets[j].markedForDeletion = true;
+                        score += 10;
+                        scoreElement.innerText = score;
+                    }
+                }
+
+                if (enemies[i] && enemies[i].markedForDeletion) {
+                    enemies.splice(i, 1);
+                }
+            }
+
+            // 更新與繪製粒子特效
+            for (let i = particles.length - 1; i >= 0; i--) {
+                particles[i].update();
+                particles[i].draw();
+                if (particles[i].life <= 0) particles.splice(i, 1);
+            }
+
+            // 繪製玩家
+            if (!isGameOver) {
+                player.update();
+                player.draw();
+            }
+
+            frameCount++;
+            requestAnimationFrame(animate);
+        }
+
+        function showGameOver() {
+            finalScoreElement.innerText = score;
+            gameOverScreen.style.display = 'block';
+        }
+
+        function restartGame() {
+            init();
+        }
+
+        // 啟動遊戲
+        init();
+    </script>
+</body>
+</html>
